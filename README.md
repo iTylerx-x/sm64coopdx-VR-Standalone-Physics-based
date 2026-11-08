@@ -1,3 +1,11 @@
+## Downloads
+
+[Windows PC VR ZIP — v0.9.25](https://github.com/fulldivegames/sm64coopdx-VR-Physics-based/releases/download/v0.9.25/SM64-Co-Op-DX-VR-Windows-v0.9.25.zip) · [Meta Quest standalone APK — v0.9.26](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/download/v0.9.26/SM64-Co-Op-DX-VR-Quest-v0.9.26.apk)
+
+[Steam Frame APK — v0.9.25 Untested Alpha](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/download/v0.9.25/SM64-Co-Op-DX-VR-Steam-Frame-Alpha-UNTESTED-v0.9.25.apk)
+
+Release notes: [PC VR](https://github.com/fulldivegames/sm64coopdx-VR-Physics-based/releases/tag/v0.9.25) · [Quest](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/tag/v0.9.26) · [Steam Frame](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/tag/v0.9.25)
+
 <p align="center">
   <img src="textures/segment2/custom_coopdx_logo.rgba32.png" alt="SM64 Co-Op DX VR" width="720">
 </p>
@@ -13,37 +21,13 @@
   Native ARM64/OpenXR VR for Meta Quest. No PC is required after installation.
 </p>
 
-> **Current public release: v0.9.21 — Physical Gestures and New Power-Ups**
-
 > [!WARNING]
 > This is an active, vibe-coded, yet polished fan project. The standalone edition has been tested on **Meta Quest 3 only**. It has **not been tested on Quest 2 by me**, and neither edition has been tested across every multiplayer situation, ROM hack, or mod combination. Occasional crashes or issues might occur. If you have any performance issues on default settings in the base game, a reset usually fixes things (You should be getting a stable 120 FPS on Quest 3, on most if not all base game maps)
 
 > [!WARNING]
 > Standalone co-op, Chat, and its VR keyboard are still experimental. Text or other menu elements may occasionally appear blurry or visually incorrect; restarting the app or headset usually clears these issues. Co-op can also produce minor visual bugs. Large lobbies may reduce performance, and gameplay-changing server mods can cause visual problems, broken behavior, or crashes. Disconnecting may recover the session; otherwise, fully restart the game. Controller keyboard text chat is available.
 
-### New in v0.9.21 — Physical Gestures and New Power-Ups
-
-- Added Speed Running Mode (Vanilla Game), optional Vanilla Movement (Restrictive Jumps), and Disable Punch Sound for physical punches only; saved preferences and jump/jump-kick sounds are preserved.
-
-- Added Propeller Mushroom: a 60-second power-up with an airborne burst, slow glide, crouch-controlled spinning descent, stomp rebounds, and a customizable propeller helmet.
-- Added Power Star: 30 seconds of enemy-contact invincibility, 1.5x running speed and jump height, rainbow shimmer, torso sparkles, and dedicated music with a four-second expiry fade. Its bouncing pickup floats on water surfaces.
-- Added physical jumping and swimming. Jump with either/both fists, sustain height by holding a fist up, and use gestures for jump chains, wall kicks and Propeller bursts. Swimming supports alternating strokes and overhead upward pulls.
-- On the first 0.9.2 launch, physical jumping, swimming, punching, grabbing, climbing, swing release and motion dives are enabled for everyone. Physical crouching is unchanged. You can disable these actions again; later launches retain your choices.
-- Added optional trigger-based jumping, adjustable physical crouch depth, and stronger climb-release jumps for hard swings.
-- Added relative power-up spawn weights, grouped Power-Ups / Specials / Gestures, and optional 60-second timers for Big Hands and Power Star. Both Specials have half the ordinary spawn weight at equal slider settings.
-- Added cosmetic power-up helmets and cap-state matching when grabbing your hat; updated the in-game tutorial for current controls and power-ups.
-
-Fixes and refinements
-- Improved PC physical jump recognition using tracked hand travel, and restored the jump-kick voice without re-enabling incidental airborne punch sounds.
-- Hardened native and menu text against inherited fog, texture and alpha state; improved long-text handling and reduced redundant word-measurement work.
-- Smoothed body tracking and corrected carried/thrown camera anchoring. Physical wall kicks retain full jump height while the triggering fist stays raised.
-- Improved swimming, surface shell riding, crouch/head-height handling, and gesture separation to reduce accidental punches and dives.
-- Corrected power-up music selection, replacement, held-cap size, and Propeller activation after small jumps, water exits and surface contacts.
-- Improved PC shader compatibility, OpenGL backend selection, and updater transfer handling. Existing saves, mods, palettes and other options are retained.
-
 PC: extract the complete ZIP, including speech and music assets. No ROM is supplied. PC speech under Wine/Proton and untested GPU/runtime combinations are not certified.
-
-See the [v0.9.21 release](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/tag/v0.9.21) for downloads. No ROM is included.
 
 ### Multiplayer and public-lobby safety
 
@@ -75,7 +59,7 @@ The release is a single APK. Players do not need Git, Android Studio, Gradle, AD
 ### Install the APK
 
 1. Open this repository's [latest release](https://github.com/fulldivegames/sm64coopdx-VR-Standalone-Physics-based/releases/latest).
-2. Download `SM64-Co-Op-DX-VR-Quest-v0.8.4.apk` under **Assets**.
+2. Download the Quest APK under **Assets**, or use the direct link in [Downloads](#downloads).
 3. Connect the Quest to your computer and allow the USB debugging prompt inside the headset.
 4. Open SideQuest and confirm that the headset indicator is connected.
 5. Click **Install APK file from folder** in SideQuest, choose the downloaded APK, and wait for the install-success message.
@@ -296,100 +280,6 @@ Painting entries use a short white comfort fade. The optional True First Person 
 - Large Lua mods, model packs, ROM hacks, and texture packs may exceed standalone memory/performance budgets or rely on desktop-only behavior.
 
 When **WiddlePets** is enabled, Server Settings adds a **Pets** button that opens the mod's own `/wpets` pet-selection menu. Pet choice, spawning, and following behavior remain controlled by WiddlePets itself.
-
-## v0.8.4 — SteamVR and Controller Binding Fixes
-
-- Added reliable SteamVR/OpenXR runtime handoff behavior, including ALVR compatibility through SteamVR, without forcing a particular system runtime.
-- PC and Quest now use their matching GitHub release feeds, so PC VR updates resolve to the PC VR repository while Quest updates remain on the standalone repository.
-- Added controller-binding capture that waits for the next input, supports remapping, and keeps the right-primary menu A action independent from the gameplay Jump binding.
-- Added optional texture-matched normal maps with configurable strength and gloss controls. Normal maps are off by default; PC VR ships with 300% strength and 170% gloss.
-- Stabilized PC first-person camera height/recenter calibration and thumbstick-turn lighting state while keeping Quest tracking behavior unchanged.
-- Kept Sonic Shoes audio and power-up behavior synchronized across the PC VR and Quest builds.
-
-## v0.8.3 — Quest First-Run and Updater Fix
-
-- ROM selection now appears first on a fresh install, before microphone and storage permissions.
-- Importing a valid ROM launches the game automatically instead of leaving the player at the launcher.
-- Kept the selectable main-menu updater button and latest Quest APK lookup; bumped the package to v0.8.3.
-
-## v0.8.2 — Updater and Release Notes Update
-
-- Added the in-game standalone updater, which checks the latest standalone GitHub release, downloads the APK, installs it, and relaunches the game
-- Added title-screen Release Notes pages sourced from the standalone repository
-- Added clear update feedback and permission guidance during the Quest installation flow
-
-## v0.8.0 — Sonic Shoes Update
-
-- Added **Sonic Shoes** as a timed spawnable power-up with matching pickup gravity, Spawn Menu access, balanced box-pool integration, Green Hill Zone music, and a close-tracking sparkle trail
-- Added a 0–300 Sonic speed slider with a 3× baseline at zero; the multiplier consistently covers running, acceleration, turning, slopes, dives, and dive recovery
-- Added high-speed water running while Sonic Shoes are active; water behaves as a temporary surface above the threshold and safely returns Mario to swimming after slowing, bonking, or losing the power-up
-- Added the compatible **WiddlePets** selection menu and its in-game location reminder without changing the mod's pet behavior
-- Added reliable hammer knockback against Bully-type enemies and 1.5× knockback for special-move explosions
-- Kept the performance pass conservative: reduced avoidable loading/runtime work without lowering normal visual quality or changing established gameplay behavior
-
-## Previous Release Notes
-
-### v0.7.9 — Voice Chat and Filters Update
-
-- Added built-in voice chat for compatible Quest and PC VR clients, including Quest headset-mic support, microphone and player-volume controls, and a master voice-chat toggle
-- Added individual two-way player muting, an active-speaker icon in the Players menu, and microphone dictation for the controller-operated keyboard
-- Added the approved **Virtual Boy** and **Game Boy** full-scene filters with improved actor visibility while leaving normal rendering unchanged
-- Added a conditional **Pets** shortcut to Server Settings when WiddlePets is active; it opens the mod's real pet-selection and following menu
-- Hardened Rasengan and Rasen-Shuriken model lookup for ROM hacks such as B3313 without changing their charge, combat, physics, or visual behavior
-
-### v0.7.2 — Boss Combat, Spawn Tools, and Camera Fixes
-
-- Added **Cheats > Spawn Menu** with Wing Cap, Vanish Cap, Metal Cap, and Fire Flower buttons while retaining the complete scrollable Level Select
-- Expanded Rasengan and Rasen-Shuriken interactions across giant Goombas, Pokeys, breakable boxes, Whomps, King Whomp, and King Bob-omb while preserving protected actors and native boss progression
-- Added the persistent Rasen-Shuriken explosion volume: one hit on entry, a second hit only after continuous full-duration exposure, a 1.5-second hold, and a 0.5-second fade
-- Tightened King Bob-omb's physical grab and special-move activation to a back-sized weak spot without changing ordinary Bob-ombs or other normal grabbables; impact visuals still wrap his complete model
-- Added rear Fire Flower damage to King Bob-omb as one native boss hit and stabilized Whomp reactions so attacks cannot leave them trapped in an invalid action
-- Raised and stabilized the first-person camera/body relationship, matched moving torso height to idle height, and kept the previous-height compatibility option
-- Changed **Look Toward Spawned Star** to default off for new and upgraded installs and immediately clears any residual camera blend when disabled
-- Raised cork-box Fire Flower odds to 30%, retained 50% supported item-box odds, and kept the smaller pickup presentation
-- Added the 44-color quick palette selector with reliable controller scrolling, direct RGB/hex application, persistent custom presets, and an editable **Fireflower** power-up palette
-- Kept headset/player damage contact synchronized, narrowed physical anchoring to intended actors, and slightly extended the default punch reach without limiting its slider
-
-### v0.7.1 — Special Moves and Level Select Update
-
-- Added the default-on **Rasengan / Rasen-Shuriken** special move with physical charging, headset-rate animation, hand contact attacks, physical throwing, collision-triggered area damage, protected-boss rules, and configurable charge controls
-- Added **Cheats > Level Select**, a scrollable in-game list covering the castle, all 15 main courses, Bowser stages and arenas, secret/cap stages, and the ending; normal courses use their native Act Select entry path
-- Kept the corrected first-person Mario body relationship as the default and added **Camera Settings > Use Previous Mario Body Height** for players who prefer the earlier height
-- Improved tracked hand/held-effect interpolation at 72, 90, and 120 Hz while preserving the original 30 Hz gameplay simulation
-- Added and refined color-palette selection, DynOS refresh, modded HUD placement, ghost button-punch presentation, Fire Flower behavior, enemy interactions, and VR camera stability
-
-### v0.7.0 — Chat and Fireball Update
-
-- Added a controller-friendly in-game Chat HUD with retained recent messages, an anchored on-screen keyboard, Enter-to-send behavior, and reliable B/Back navigation
-- Added a **Players** HUD directly below Chat, showing connected player names, locations, and ping; press B to return
-- Improved controller keyboard navigation and repeat behavior across addresses, ports, passwords, names, Chat, and other editable fields
-- Added a microphone button as a preview of future speech-to-text support; microphone transcription currently does not work and is still being developed
-- Added the native VR **Fire Flower** special move, including item-box and cork-box pickups, temporary Fire Mario colors and music, tracked right-hand charging, physical fireball throws, quick button shots, enemy impacts, and settings/cheats for music, spawning, and timer behavior
-- Fire Flowers are a VR-build-specific feature. They are not advertised or transferred as a public CoopNet mod and are disabled for CoopNet compatibility; use matching builds through Direct Connection for supported multiplayer testing
-- Expanded fireball collision coverage, including Chain Chomp and Mr. Blizzard. Mr. Blizzard explodes, disappears, and respawns after 30 seconds
-- Replaced the VR Act Select 3D stars with readable overlay stars, revealing completed missions and the next available mission in sequence
-- Continued high-resolution presentation fixes for the keyboard, main-menu logo, update text, Chat, and VR menu overlays
-
-### v0.6.27 — Co-op and Keyboards Update
-
-- Added standalone public CoopNet lobby browsing and hosting for Quest and compatible Android players
-- Added an explicit **Public / Private** lobby visibility selector so an old private password cannot silently turn a public host private
-- Kept version-matched PC cross-play available through Direct Connection, while public standalone rooms remain in the Android lobby directory
-- Added a full controller-operated VR keyboard for SM64 Co-Op DX text fields, including addresses, ports, passwords, names, and other editable fields
-- Fixed the one-time CoopNet rules screen so **Accept Rules and Continue** is visible, controller-focused, and saved immediately
-- Improved high-resolution presentation for the VR keyboard, main-menu logo, and version/update text
-- Preserved private lobby, direct connection, ROM, save, settings, mod, DynOS, palette, and shader-cache behavior
-
-### v0.6.0 — Optimization and Mod Compatibility Update
-
-- Major renderer batching and state-change reductions, including the distant Chain Chomp/BOB performance path
-- General actor, flame, lava, snow/effect, menu, shader-preparation, and startup optimizations
-- 72/90/120 Hz refresh-rate selector with the same 120 Hz default on Quest 2 and Quest 3
-- Correct HUD opacity behavior across coins, stars, keys, timer, camera status, and the power meter while keeping the optional FPS counter readable
-- Expanded shared paths for Lua mods, DynOS packs, custom palettes, and learned shader-cache data
-- Character Selector and multi-character-pack compatibility work, including a readable stereoscopic selection overlay
-- Safer asynchronous Quest text-entry teardown, fixing the player-count/server-menu crash when B closes an active field
-- Continued first- and third-person camera, physical interaction, climbing, controller, comfort, and mod-rendering compatibility work
 
 ## Troubleshooting
 
