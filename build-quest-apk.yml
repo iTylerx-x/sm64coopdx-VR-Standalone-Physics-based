@@ -1,0 +1,59 @@
+name: Build Quest APK
+
+# Builds the standalone Meta Quest APK in the cloud, so no Android Studio,
+# NDK, or local toolchain is needed. Run it from the Actions tab
+# ("Run workflow"), then download the APK from the finished run's Artifacts.
+# The APK contains no ROM; you still pick your own US ROM on first launch.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore: [ '**.md', 'docs/**' ]
+
+jobs:
+  quest-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 ninja-build \
+            libsdl2-dev libglew-dev
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate game files the Android build needs
+        run: bash tools/quest-generate.sh
+
+      - name: Install Android NDK 27 and CMake 3.22
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;27.0.12077973" "cmake;3.22.1" "platforms;android-35"
+
+      - name: Build debug APK
+        working-directory: platform/android
+        run: bash ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp platform/android/app/build/outputs/apk/debug/*.apk \
+             "dist/SM64-Co-Op-DX-VR-Quest-BodyMovement-${GITHUB_SHA::7}.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM64-Quest-BodyMovement-APK
+          path: dist/*.apk
+          if-no-files-found: error
