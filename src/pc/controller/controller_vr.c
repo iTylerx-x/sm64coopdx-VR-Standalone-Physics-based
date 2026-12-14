@@ -2,8 +2,18 @@
 #include <stdio.h>
 
 #include "controller_vr.h"
+#include "vr_body_motion.h"
 
+#include "sm64.h"
+#include "dialog_ids.h"
+#include "game/ingame_menu.h"
+#include "game/level_update.h"
+#include "game/vr_hand_interaction.h"
 #include "pc/configfile.h"
+#include "pc/djui/djui.h"
+#include "pc/djui/djui_chat_box.h"
+#include "pc/djui/djui_panel.h"
+#include "pc/utils/misc.h"
 #include "pc/vr/vr.h"
 // The DJUI menu reads the same N64 pad passed to this backend while an
 // interactable panel is active. Keep this menu-only flag separate from the
@@ -13,7 +23,6 @@ extern bool gInteractableOverridePad;
 #define VR_STICK_DEADZONE 0.18f
 #define VR_TRIGGER_THRESHOLD 0.55f
 #define VR_CAMERA_BUTTON_THRESHOLD 0.55f
-#define VR_PHYSICAL_CROUCH_HEIGHT_RATIO (2.0f / 3.0f)
 #define VR_PHYSICAL_CROUCH_RELEASE_HYSTERESIS 0.08f
 #define VR_PUNCH_MIN_RESET_SPEED 0.20f
 #define VR_PUNCH_RESET_SPEED_SCALE 0.35f
@@ -236,8 +245,14 @@ static bool controller_vr_update_physical_crouch(void) {
         return false;
     }
 
+    // Physical Crouch Depth setting: percent of standing height to lower
+    // your head (33% matches the original two-thirds-height threshold).
     const float crouchDescent = calibratedHeight *
-        (1.0f - VR_PHYSICAL_CROUCH_HEIGHT_RATIO);
+        controller_vr_clampf(
+            (float)configVrPhysicalCrouchDepth,
+            15.0f,
+            45.0f
+        ) / 100.0f;
     if (!sVrPhysicalCrouchReferenceValid) {
         sVrPhysicalCrouchReferenceY = translation[1];
         sVrPhysicalCrouchReferenceValid = true;
@@ -422,6 +437,233 @@ static void controller_vr_update_rawkey_state(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Body-motion locomotion: arm-swing running, physical jumping and
+// breaststroke swimming. Detection lives in vr_body_motion.c; this part feeds
+// it tracking data and game context, then writes the result into the pad.
+// ---------------------------------------------------------------------------
+
+static struct VrBodyMotionState sVrBodyMotion;
+static bool sVrBodyMotionInitialized = false;
+static f64 sVrBodyMotionLastTime = 0.0;
+
+static void controller_vr_reset_body_motion(void) {
+    vr_body_motion_reset(&sVrBodyMotion);
+    sVrBodyMotionInitialized = true;
+    sVrBodyMotionLastTime = 0.0;
+}
+
+// Mirrors the facing source used by Mario's first-person movement (mario.c),
+// so steering-with-hands is measured against the same "forward".
+static bool controller_vr_body_motion_facing(
+    bool leftAvailable,
+    const struct VrControllerState* left,
+    bool rightAvailable,
+    const struct VrControllerState* right,
+    float rotation[4]
+) {
+    const struct VrControllerState* hand = NULL;
+    if (configVrFacingSource == VR_FACING_SOURCE_LEFT_CONTROLLER &&
+        leftAvailable) {
+        hand = left;
+    } else if (configVrFacingSource == VR_FACING_SOURCE_RIGHT_CONTROLLER &&
+               rightAvailable) {
+        hand = right;
+    }
+    if (hand != NULL) {
+        const float* source = hand->aimPoseValid
+            ? hand->aimRotation
+            : (hand->gripPoseValid ? hand->gripRotation : NULL);
+        if (source != NULL) {
+            for (int i = 0; i < 4; i++) {
+                rotation[i] = source[i];
+            }
+            return true;
+        }
+    }
+    return vr_get_head_rotation(rotation);
+}
+
+// Is the game in a state where body motion should drive Mario? Menus, the
+// pause screen, chat, dialog boxes and level transitions all say no.
+static bool controller_vr_body_motion_context(
+    bool* locomotionAllowed,
+    bool* marioAirborne,
+    bool* marioSwimming
+) {
+    *locomotionAllowed = false;
+    *marioAirborne = false;
+    *marioSwimming = false;
+
+    if (!vr_is_active() ||
+        configVrCameraMode != VR_CAMERA_MODE_FIRST_PERSON ||
+        gInteractableOverridePad ||
+        gDjuiInMainMenu ||
+        gDjuiChatBoxFocus ||
+        djui_panel_is_active() ||
+        sCurrPlayMode != PLAY_MODE_NORMAL ||
+        get_dialog_id() != DIALOG_NONE) {
+        return false;
+    }
+
+    struct MarioState* m = &gMarioStates[0];
+    if (m->marioObj == NULL) {
+        return false;
+    }
+
+    const u32 action = m->action;
+    const u32 group = action & ACT_GROUP_MASK;
+    *marioAirborne = group == ACT_GROUP_AIRBORNE;
+    *marioSwimming = (action & ACT_FLAG_SWIMMING) != 0;
+
+    // Arm swinging only means "run" on foot or in the air. Swimming and
+    // flying use the stick for pitch, and poles/ledges/climbs/Bowser have
+    // their own arm motions.
+    *locomotionAllowed =
+        group != ACT_GROUP_AUTOMATIC &&
+        (action & (ACT_FLAG_SWIMMING_OR_FLYING |
+                   ACT_FLAG_ON_POLE |
+                   ACT_FLAG_HANGING |
+                   ACT_FLAG_INTANGIBLE)) == 0 &&
+        !vr_hand_interaction_is_physical_climb_active(m) &&
+        !vr_hand_interaction_bowser_spin_active();
+    return true;
+}
+
+// Converts a 0..1 stick vector into raw N64 units. The game subtracts 6
+// from each axis and caps the magnitude at 64, so add the 6 back here.
+static void controller_vr_body_motion_stick(
+    const float stick[2],
+    s8* outputX,
+    s8* outputY
+) {
+    const float axes[2] = { stick[0] * 64.0f, stick[1] * 64.0f };
+    s8* outputs[2] = { outputX, outputY };
+    for (int axis = 0; axis < 2; axis++) {
+        float value = axes[axis];
+        if (value >= 0.5f) {
+            value += 6.0f;
+        } else if (value <= -0.5f) {
+            value -= 6.0f;
+        } else {
+            value = 0.0f;
+        }
+        *outputs[axis] = (s8)roundf(controller_vr_clampf(value, -80.0f, 80.0f));
+    }
+}
+
+static void controller_vr_update_body_motion(
+    OSContPad* pad,
+    bool leftAvailable,
+    const struct VrControllerState* left,
+    bool rightAvailable,
+    const struct VrControllerState* right,
+    bool crouchActive,
+    const float* movementStick
+) {
+    if (!sVrBodyMotionInitialized) {
+        controller_vr_reset_body_motion();
+    }
+
+    const struct VrBodyMotionSettings settings = {
+        .armSwingEnabled = configVrArmSwingRunning,
+        .armSwingSensitivity = controller_vr_clampf(
+            (float)configVrArmSwingSensitivity, 50.0f, 200.0f) / 100.0f,
+        .steerWithHands = configVrArmSwingSteerWithHands,
+        .jumpEnabled = configVrPhysicalJumping,
+        .jumpSensitivity = controller_vr_clampf(
+            (float)configVrPhysicalJumpSensitivity, 50.0f, 200.0f) / 100.0f,
+        .swimStrokesEnabled = configVrSwimStrokes,
+    };
+
+    struct VrBodyMotionInput input = { 0 };
+    bool locomotionAllowed = false;
+    const bool gameplay = controller_vr_body_motion_context(
+        &locomotionAllowed,
+        &input.marioAirborne,
+        &input.marioSwimming
+    );
+    if (!gameplay ||
+        (!settings.armSwingEnabled &&
+         !settings.jumpEnabled &&
+         !settings.swimStrokesEnabled)) {
+        // Start fresh next time so nothing carries over from a menu.
+        controller_vr_reset_body_motion();
+        return;
+    }
+
+    const f64 now = clock_elapsed_f64();
+    input.dt = sVrBodyMotionLastTime > 0.0
+        ? (float)(now - sVrBodyMotionLastTime)
+        : (1.0f / 30.0f);
+    sVrBodyMotionLastTime = now;
+
+    input.headValid = vr_get_head_translation(input.headPosition);
+    input.trackingGeneration = vr_get_tracking_origin_generation();
+    if (!controller_vr_body_motion_facing(
+            leftAvailable, left, rightAvailable, right,
+            input.facingRotation)) {
+        input.headValid = false;
+    }
+
+    const struct VrControllerState* hands[2] = { left, right };
+    const bool available[2] = { leftAvailable, rightAvailable };
+    for (int hand = 0; hand < 2; hand++) {
+        const struct VrControllerState* state = hands[hand];
+        if (!available[hand] || state == NULL) {
+            continue;
+        }
+        input.handValid[hand] =
+            state->gripPoseValid && state->gripLinearVelocityValid;
+        for (int axis = 0; axis < 3; axis++) {
+            input.handVelocity[hand][axis] = state->gripLinearVelocity[axis];
+        }
+        input.handAimValid[hand] = state->aimPoseValid;
+        for (int i = 0; i < 4; i++) {
+            input.handAimRotation[hand][i] = state->aimRotation[i];
+        }
+    }
+
+    input.crouchActive = crouchActive;
+    input.locomotionAllowed = locomotionAllowed;
+    input.jumpAllowed = true;
+    if (movementStick != NULL) {
+        input.thumbstick[0] = movementStick[0];
+        input.thumbstick[1] = movementStick[1];
+    }
+
+    struct VrBodyMotionOutput output;
+    vr_body_motion_update(&sVrBodyMotion, &settings, &input, &output);
+
+    if (output.stickActive) {
+        controller_vr_body_motion_stick(
+            output.stick,
+            &pad->stick_x,
+            &pad->stick_y
+        );
+    }
+    if (output.pressA) {
+        pad->button |= A_BUTTON;
+    }
+    if (output.holdCrouch) {
+        pad->button |= Z_TRIG;
+    }
+
+#ifdef DEBUG
+    if (output.jumpTriggered || output.bufferedJumpFired ||
+        output.strokeTriggered) {
+        printf(
+            "[VR] body motion: %s (head %.2f m/s, swing %.2f m/s)\n",
+            output.strokeTriggered ? "swim stroke"
+                : output.bufferedJumpFired ? "buffered jump on landing"
+                : "physical jump",
+            output.headVerticalSpeed,
+            output.swingSpeed
+        );
+    }
+#endif
+}
+
 static void controller_vr_init(void) {
 }
 
@@ -431,16 +673,22 @@ static void controller_vr_read(OSContPad* pad) {
         sVrPhysicalCrouchActive = false;
         sVrPhysicalCrouchReferenceValid = false;
         controller_vr_reset_rawkey_state();
+        controller_vr_reset_body_motion();
         return;
     }
 
-    if (controller_vr_update_physical_crouch()) {
+    const bool physicalCrouch = controller_vr_update_physical_crouch();
+    if (physicalCrouch) {
         pad->button |= Z_TRIG;
     }
 
     if (!configVrMotionControllerInput) {
         controller_vr_reset_physical_punches();
         controller_vr_reset_rawkey_state();
+        // Physical jumping only needs the headset, so it still works when
+        // playing with a gamepad.
+        controller_vr_update_body_motion(
+            pad, false, NULL, false, NULL, physicalCrouch, NULL);
         return;
     }
 
@@ -464,6 +712,8 @@ static void controller_vr_read(OSContPad* pad) {
 
     if (!leftAvailable && !rightAvailable) {
         controller_vr_reset_physical_punches();
+        controller_vr_update_body_motion(
+            pad, false, NULL, false, NULL, physicalCrouch, NULL);
         return;
     }
 
@@ -510,6 +760,16 @@ static void controller_vr_read(OSContPad* pad) {
             movementStick
         );
     }
+
+    controller_vr_update_body_motion(
+        pad,
+        leftAvailable,
+        &left,
+        rightAvailable,
+        &right,
+        physicalCrouch,
+        movementStick
+    );
 
     if (controller_vr_binding_down(
             configVrJumpBinding,

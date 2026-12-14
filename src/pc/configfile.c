@@ -226,6 +226,13 @@ bool         configVrTopPoleFlipBody              = false;
 bool         configVrHideBodyOnLedge              = true;
 bool         configVrTwirlTornadoEffect           = true;
 bool         configVrPhysicalCrouching             = true;
+unsigned int configVrPhysicalCrouchDepth           = 33;
+bool         configVrArmSwingRunning               = true;
+unsigned int configVrArmSwingSensitivity           = 100;
+bool         configVrArmSwingSteerWithHands        = false;
+bool         configVrPhysicalJumping               = true;
+unsigned int configVrPhysicalJumpSensitivity       = 100;
+bool         configVrSwimStrokes                   = true;
 bool         configVrOriginalMarioMovement        = false;
 unsigned int configVrBackpedalSpeed               = VR_BACKPEDAL_SPEED_DEFAULT;
 bool         configShowPing                       = false;
@@ -600,6 +607,13 @@ static const struct ConfigOption options[] = {
     {.name = "vr_hide_body_on_ledge",           .type = CONFIG_TYPE_BOOL, .boolValue = &configVrHideBodyOnLedge},
     {.name = "vr_twirl_tornado_effect",         .type = CONFIG_TYPE_BOOL, .boolValue = &configVrTwirlTornadoEffect},
     {.name = "vr_physical_crouching",           .type = CONFIG_TYPE_BOOL, .boolValue = &configVrPhysicalCrouching},
+    {.name = "vr_physical_crouch_depth",        .type = CONFIG_TYPE_UINT, .uintValue = &configVrPhysicalCrouchDepth},
+    {.name = "vr_arm_swing_running",            .type = CONFIG_TYPE_BOOL, .boolValue = &configVrArmSwingRunning},
+    {.name = "vr_arm_swing_sensitivity",        .type = CONFIG_TYPE_UINT, .uintValue = &configVrArmSwingSensitivity},
+    {.name = "vr_arm_swing_steer_with_hands",   .type = CONFIG_TYPE_BOOL, .boolValue = &configVrArmSwingSteerWithHands},
+    {.name = "vr_physical_jumping",             .type = CONFIG_TYPE_BOOL, .boolValue = &configVrPhysicalJumping},
+    {.name = "vr_physical_jump_sensitivity",    .type = CONFIG_TYPE_UINT, .uintValue = &configVrPhysicalJumpSensitivity},
+    {.name = "vr_swim_strokes",                 .type = CONFIG_TYPE_BOOL, .boolValue = &configVrSwimStrokes},
     {.name = "vr_original_mario_movement",       .type = CONFIG_TYPE_BOOL, .boolValue = &configVrOriginalMarioMovement},
     {.name = "vr_backpedal_speed",              .type = CONFIG_TYPE_UINT, .uintValue = &configVrBackpedalSpeed},
     {.name = "show_ping",                      .type = CONFIG_TYPE_BOOL, .boolValue = &configShowPing},

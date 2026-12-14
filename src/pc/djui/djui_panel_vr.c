@@ -910,6 +910,109 @@ static void djui_panel_vr_controller_settings_create(
     djui_panel_add(caller, panel, NULL);
 }
 
+static void djui_panel_vr_body_movement_defaults(
+    struct DjuiBase* caller
+) {
+    (void)caller;
+
+    configVrArmSwingRunning = true;
+    configVrArmSwingSensitivity = 100;
+    configVrArmSwingSteerWithHands = false;
+    configVrPhysicalJumping = true;
+    configVrPhysicalJumpSensitivity = 100;
+    configVrSwimStrokes = true;
+    configVrPhysicalCrouchDepth = 33;
+}
+
+// Arm-swing running, physical jumping and swim strokes (first person only).
+static void djui_panel_vr_body_movement_create(
+    struct DjuiBase* caller
+) {
+    configVrArmSwingSensitivity = djui_panel_vr_clamp_uint(
+        configVrArmSwingSensitivity, 50U, 200U);
+    configVrPhysicalJumpSensitivity = djui_panel_vr_clamp_uint(
+        configVrPhysicalJumpSensitivity, 50U, 200U);
+    configVrPhysicalCrouchDepth = djui_panel_vr_clamp_uint(
+        configVrPhysicalCrouchDepth, 15U, 45U);
+
+    struct DjuiThreePanel* panel =
+        djui_panel_menu_create("Body Movement", false);
+    struct DjuiBase* body = djui_three_panel_get_body(panel);
+
+    {
+        djui_checkbox_create(
+            body,
+            "Arm-Swing Running",
+            &configVrArmSwingRunning,
+            NULL
+        );
+
+        djui_slider_create(
+            body,
+            "Arm-Swing Sensitivity (%)",
+            &configVrArmSwingSensitivity,
+            50,
+            200,
+            NULL
+        );
+
+        djui_checkbox_create(
+            body,
+            "Steer With Hands",
+            &configVrArmSwingSteerWithHands,
+            NULL
+        );
+
+        djui_checkbox_create(
+            body,
+            "Physical Jumping",
+            &configVrPhysicalJumping,
+            NULL
+        );
+
+        djui_slider_create(
+            body,
+            "Jump Sensitivity (%)",
+            &configVrPhysicalJumpSensitivity,
+            50,
+            200,
+            NULL
+        );
+
+        djui_slider_create(
+            body,
+            "Crouch Depth (% of height)",
+            &configVrPhysicalCrouchDepth,
+            15,
+            45,
+            NULL
+        );
+
+        djui_checkbox_create(
+            body,
+            "Breaststroke Swimming",
+            &configVrSwimStrokes,
+            NULL
+        );
+
+        djui_button_create(
+            body,
+            "Set to Defaults",
+            DJUI_BUTTON_STYLE_NORMAL,
+            djui_panel_vr_body_movement_defaults
+        );
+
+        djui_button_create(
+            body,
+            DLANG(MENU, BACK),
+            DJUI_BUTTON_STYLE_BACK,
+            djui_panel_menu_back
+        );
+    }
+
+    djui_panel_add(caller, panel, NULL);
+}
+
 static void djui_panel_vr_motion_control_settings_create(
     struct DjuiBase* caller
 ) {
@@ -956,6 +1059,13 @@ static void djui_panel_vr_motion_control_settings_create(
         djui_three_panel_get_body(panel);
 
     {
+        djui_button_create(
+            body,
+            "Body Movement (Run, Jump, Swim)",
+            DJUI_BUTTON_STYLE_NORMAL,
+            djui_panel_vr_body_movement_create
+        );
+
         djui_checkbox_create(
             body,
             "Enable Physical Punches",
