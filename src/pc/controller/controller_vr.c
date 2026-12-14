@@ -615,8 +615,12 @@ static void controller_vr_update_body_motion(
         }
         input.handValid[hand] =
             state->gripPoseValid && state->gripLinearVelocityValid;
+        input.handAngularValid[hand] = state->gripAngularVelocityValid;
         for (int axis = 0; axis < 3; axis++) {
+            input.handPosition[hand][axis] = state->gripPosition[axis];
             input.handVelocity[hand][axis] = state->gripLinearVelocity[axis];
+            input.handAngularVelocity[hand][axis] =
+                state->gripAngularVelocity[axis];
         }
         input.handAimValid[hand] = state->aimPoseValid;
         for (int i = 0; i < 4; i++) {

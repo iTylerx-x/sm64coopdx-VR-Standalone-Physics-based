@@ -47,9 +47,22 @@ android {
         }
     }
 
+    // A fixed debug key kept in the repo, so every cloud build is signed the
+    // same way and installs over the previous one without losing saves.
+    // (GitHub's build machines would otherwise make a new key each run.)
+    signingConfigs {
+        debug {
+            storeFile file("debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+
     buildTypes {
         debug {
             debuggable true
+            signingConfig signingConfigs.debug
         }
         release {
             minifyEnabled false

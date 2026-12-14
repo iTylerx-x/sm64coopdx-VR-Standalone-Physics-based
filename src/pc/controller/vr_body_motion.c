@@ -9,19 +9,40 @@
 // effort below.
 // ---------------------------------------------------------------------------
 
-// Arm swing: hands are measured relative to the head so jogging in place,
-// leaning, or walking around the play space does not count as swinging.
-#define SWING_WINDOW_TAU           0.25f  // averaging window for speed/phase
-#define SWING_MIN_RMS              0.30f  // below this, arms are "still"
-#define SWING_FULL_RMS             1.50f  // at/above this, full run speed
-#define SWING_MAX_CORRELATION     -0.25f  // arms must move opposite each other
-#define SWING_MIN_POWER_BALANCE    0.12f  // weaker arm >= ~35% of the stronger
-#define SWING_ATTACK_TAU           0.10f  // how fast running ramps up
-#define SWING_RELEASE_TAU          0.20f  // how long you coast after stopping
-#define SWING_ACTIVE_ENVELOPE      0.03f
+// Arm swing: hand motion is measured relative to the body. The head's own
+// movement is subtracted, and so is any turn of the whole upper body (read
+// from the controllers' yaw rate), so looking around isn't mistaken for a
+// swing. What's left has to be both arms moving opposite each other.
+#define SWING_WINDOW_TAU           0.15f  // averaging window for speed/phase
+#define SWING_MIN_RMS              0.45f  // swing needed to start running
+#define SWING_KEEP_RMS             0.25f  // speed floor that still counts
+#define SWING_FULL_RMS             1.60f  // at/above this, full run speed
+#define SWING_MAX_CORRELATION     -0.35f  // arms must move opposite each other
+#define SWING_MIN_POWER_BALANCE    0.15f  // weaker arm >= ~40% of the stronger
+#define SWING_SPEED_TAU            0.25f  // smoothing of running speed
+// Stopping is judged by stroke rhythm: every swing slows near its ends, so a
+// pause only means "stopped" once it outlasts that natural pause at your
+// current tempo. Fast running stops quickly; a slow walk doesn't flicker.
+#define SWING_STROKE_LEVEL         0.45f  // "mid-stroke" = above 45% of the
+                                          //   recent average hand speed
+#define SWING_START_CONFIRM        0.10f  // a fresh start must hold this long
+#define SWING_RESUME_WINDOW        0.60f  // quick restart after a missed beat
+#define SWING_STOP_RAMP            0.15f  // ease the stick down over this long:
+                                          //   SM64 skids if the stick snaps
+                                          //   to zero at speed, and a stroke
+                                          //   that arrives meanwhile resumes
+                                          //   without ever touching zero
+#define SWING_STOP_HALF_PERIODS    0.70f  // pause longer than 70% of a stroke
+#define SWING_STOP_MIN             0.15f  // seconds
+#define SWING_STOP_MAX             0.45f
+#define SWING_HALF_PERIOD_DEFAULT  0.40f
 #define SWING_STICK_MIN            0.45f  // stick magnitude at a gentle swing
-#define SWING_STEER_TAU            0.25f
-#define SWING_STEER_LIMIT          1.40f  // radians (~80 deg), avoids backpedal
+// Steering by arm swing: the line your arms swing along is the way your
+// body faces. Averaged over about two swings.
+#define SWING_AXIS_TAU             0.50f
+#define SWING_AXIS_MIN_SHAPE       0.35f  // how line-like the swing must be
+#define SWING_STEER_LIMIT          1.536f // radians (88 deg); past ~95 deg the
+                                          // port switches to walking backward
 #define THUMBSTICK_STEER_DEADZONE  0.25f
 
 // Jumping: triggered by the head rising fast, not by height, so it fires at
@@ -146,14 +167,145 @@ static void update_head(
 // Arm swing
 // ---------------------------------------------------------------------------
 
-static void relative_hand_velocity_xz(
+// Hand velocity with the head's motion and the upper body's turning removed.
+// If your whole torso twists (looking around), both controllers yaw with it,
+// so subtracting that rotation leaves nothing. Turning only your head leaves
+// the controllers still, so there's no rotation to subtract and the hands
+// read as motionless relative to each other.
+static void body_relative_hand_velocity_xz(
     const struct VrBodyMotionState* state,
     const struct VrBodyMotionInput* input,
     int hand,
+    float bodyYawRate,
     float out[2]
 ) {
-    out[0] = input->handVelocity[hand][0] - state->headVelocity[0];
-    out[1] = input->handVelocity[hand][2] - state->headVelocity[2];
+    const float rx = input->handPosition[hand][0] - input->headPosition[0];
+    const float rz = input->handPosition[hand][2] - input->headPosition[2];
+    // (0, w, 0) x (rx, 0, rz) = (w * rz, 0, -w * rx)
+    out[0] = input->handVelocity[hand][0] - state->headVelocity[0] -
+             bodyYawRate * rz;
+    out[1] = input->handVelocity[hand][2] - state->headVelocity[2] +
+             bodyYawRate * rx;
+}
+
+// How fast the upper body is turning (rad/s about +Y, i.e. positive = turning
+// left). Measured from the controllers' sideways (+X) axis: an arm swing
+// pitches the controller but leaves that axis pointing sideways, while
+// turning your torso swings it around. Using orientation rather than the
+// runtime's angular velocity avoids depending on its sign conventions.
+static void update_body_yaw_rate(
+    struct VrBodyMotionState* state,
+    const struct VrBodyMotionInput* input,
+    float dt
+) {
+    float sum = 0.0f;
+    int count = 0;
+    for (int hand = 0; hand < 2; hand++) {
+        bool valid = false;
+        if (input->handAimValid[hand]) {
+            const float* q = input->handAimRotation[hand];
+            const float rx = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
+            const float rz = 2.0f * (q[0] * q[2] - q[3] * q[1]);
+            if (rx * rx + rz * rz > 0.25f) {
+                // Yaw of the sideways axis, positive = turned right.
+                const float yaw = atan2f(rz, rx);
+                if (state->sideYawValid[hand]) {
+                    // A frame-to-frame difference describes the middle of
+                    // the frame; project it half a frame forward so it lines
+                    // up with the (instantaneous) hand velocities.
+                    const float rate = wrap_angle(yaw - state->sideYaw[hand]) / dt;
+                    const float previous = state->sideYawRateValid[hand]
+                        ? state->sideYawRate[hand] : rate;
+                    sum += 1.5f * rate - 0.5f * previous;
+                    count++;
+                    state->sideYawRate[hand] = rate;
+                    state->sideYawRateValid[hand] = true;
+                } else {
+                    state->sideYawRateValid[hand] = false;
+                }
+                state->sideYaw[hand] = yaw;
+                valid = true;
+            }
+        }
+        state->sideYawValid[hand] = valid;
+        if (!valid) {
+            state->sideYawRateValid[hand] = false;
+        }
+    }
+    if (count > 0) {
+        state->bodyYawRate = -sum / (float)count;
+        return;
+    }
+    // Fallback: the runtime's angular velocity (OpenXR: base space, +Y up).
+    for (int hand = 0; hand < 2; hand++) {
+        if (input->handAngularValid[hand]) {
+            sum += input->handAngularVelocity[hand][1];
+            count++;
+        }
+    }
+    state->bodyYawRate = count > 0 ? sum / (float)count : 0.0f;
+}
+
+static void update_swing_axis(
+    struct VrBodyMotionState* state,
+    const struct VrBodyMotionInput* input,
+    const float left[2],
+    const float right[2],
+    bool swinging,
+    float dt
+) {
+    // Running average of where the controllers point, weighted by how level
+    // they are. Only used to tell forward from backward along the swing line.
+    const float alphaAxis = smoothing(dt, SWING_AXIS_TAU);
+    float aimSum[2] = { 0.0f, 0.0f };
+    for (int hand = 0; hand < 2; hand++) {
+        if (!input->handAimValid[hand]) continue;
+        const float* q = input->handAimRotation[hand];
+        // OpenXR forward (0, 0, -1) rotated by the pose, unnormalized: a
+        // controller pointing at the floor contributes almost nothing.
+        aimSum[0] += -2.0f * (q[3] * q[1] + q[0] * q[2]);
+        aimSum[1] += -1.0f + 2.0f * (q[0] * q[0] + q[1] * q[1]);
+    }
+    state->aimAverage[0] += alphaAxis * (aimSum[0] - state->aimAverage[0]);
+    state->aimAverage[1] += alphaAxis * (aimSum[1] - state->aimAverage[1]);
+
+    if (!swinging) {
+        return;
+    }
+
+    // Covariance of the two hands' motion: its main axis is the swing line.
+    const float xx = left[0] * left[0] + right[0] * right[0];
+    const float xz = left[0] * left[1] + right[0] * right[1];
+    const float zz = left[1] * left[1] + right[1] * right[1];
+    state->axisXX += alphaAxis * (xx - state->axisXX);
+    state->axisXZ += alphaAxis * (xz - state->axisXZ);
+    state->axisZZ += alphaAxis * (zz - state->axisZZ);
+
+    const float trace = state->axisXX + state->axisZZ;
+    const float difference = state->axisXX - state->axisZZ;
+    const float spread = sqrtf(difference * difference +
+                               4.0f * state->axisXZ * state->axisXZ);
+    if (trace < 1e-4f || spread / trace < SWING_AXIS_MIN_SHAPE) {
+        return; // motion isn't line-like yet; keep the previous direction
+    }
+    const float angle = 0.5f * atan2f(2.0f * state->axisXZ, difference);
+    float axis[2] = { cosf(angle), sinf(angle) };
+
+    // Pick the end of the line that's forward: toward where the controllers
+    // point on average, or toward where you're looking if that's unclear.
+    float reference[2] = { state->aimAverage[0], state->aimAverage[1] };
+    if (reference[0] * reference[0] + reference[1] * reference[1] < 0.04f) {
+        if (!vr_body_motion_forward_xz(input->facingRotation, reference)) {
+            return;
+        }
+    }
+    if (axis[0] * reference[0] + axis[1] * reference[1] < 0.0f) {
+        axis[0] = -axis[0];
+        axis[1] = -axis[1];
+    }
+    state->steerDirection[0] = axis[0];
+    state->steerDirection[1] = axis[1];
+    state->steerValid = true;
 }
 
 static void update_arm_swing(
@@ -164,15 +316,13 @@ static void update_arm_swing(
     struct VrBodyMotionOutput* output
 ) {
     const bool bothHands = input->handValid[0] && input->handValid[1];
-    float drive = 0.0f;
+    const float alpha = smoothing(dt, SWING_WINDOW_TAU);
+    float left[2] = { 0.0f, 0.0f };
+    float right[2] = { 0.0f, 0.0f };
 
     if (bothHands) {
-        float left[2];
-        float right[2];
-        relative_hand_velocity_xz(state, input, 0, left);
-        relative_hand_velocity_xz(state, input, 1, right);
-
-        const float alpha = smoothing(dt, SWING_WINDOW_TAU);
+        body_relative_hand_velocity_xz(state, input, 0, state->bodyYawRate, left);
+        body_relative_hand_velocity_xz(state, input, 1, state->bodyYawRate, right);
         state->powerLeft += alpha *
             (left[0] * left[0] + left[1] * left[1] - state->powerLeft);
         state->powerRight += alpha *
@@ -181,7 +331,6 @@ static void update_arm_swing(
             (left[0] * right[0] + left[1] * right[1] - state->crossPower);
     } else {
         // Lost a controller: let the averages fade so running stops.
-        const float alpha = smoothing(dt, SWING_WINDOW_TAU);
         state->powerLeft -= alpha * state->powerLeft;
         state->powerRight -= alpha * state->powerRight;
         state->crossPower -= alpha * state->crossPower;
@@ -203,67 +352,90 @@ static void update_arm_swing(
     // Grips are deliberately ignored: people clench the controllers while
     // swinging hard. Climbing, poles, ledges and Bowser are excluded by the
     // caller through locomotionAllowed instead.
-    if (settings->armSwingEnabled &&
-        input->locomotionAllowed &&
-        bothHands &&
+    const bool allowed = settings->armSwingEnabled && input->locomotionAllowed;
+    const bool alternating = bothHands &&
         correlation <= SWING_MAX_CORRELATION &&
-        balance >= SWING_MIN_POWER_BALANCE) {
-        const float sensitivity = clampf(settings->armSwingSensitivity, 0.25f, 4.0f);
-        const float minimum = SWING_MIN_RMS / sensitivity;
-        const float full = SWING_FULL_RMS / sensitivity;
-        drive = clampf((rms - minimum) / (full - minimum), 0.0f, 1.0f);
+        balance >= SWING_MIN_POWER_BALANCE;
+    const float sensitivity = clampf(settings->armSwingSensitivity, 0.25f, 4.0f);
+
+    // Stroke rhythm from the instantaneous hand speed, compared with the
+    // recent average so one weaker swing doesn't read as stopping.
+    const float speedNow = sqrtf(0.5f * (left[0] * left[0] + left[1] * left[1] +
+                                         right[0] * right[0] + right[1] * right[1]));
+    const float strokeLevel = fmaxf(SWING_KEEP_RMS / sensitivity,
+                                    SWING_STROKE_LEVEL * rms);
+    const bool midStroke = speedNow > strokeLevel;
+    if (midStroke && !state->wasMidStroke) {
+        // Rising into a new stroke: the time since the last one is half a
+        // swing (each arm passes the middle twice per full swing).
+        const float interval = state->time - state->lastSwingStrokeTime;
+        if (state->lastSwingStrokeTime > 0.0f && interval > 0.12f && interval < 1.2f) {
+            state->strokeHalfPeriod += 0.3f * (interval - state->strokeHalfPeriod);
+        }
+        state->lastSwingStrokeTime = state->time;
+    }
+    state->wasMidStroke = midStroke;
+    state->pauseTime = midStroke ? 0.0f : state->pauseTime + dt;
+    if (state->strokeHalfPeriod <= 0.0f) {
+        state->strokeHalfPeriod = SWING_HALF_PERIOD_DEFAULT;
     }
 
-    const float tau = drive > state->swingEnvelope
-        ? SWING_ATTACK_TAU
-        : SWING_RELEASE_TAU;
-    state->swingEnvelope += smoothing(dt, tau) * (drive - state->swingEnvelope);
-    if (!settings->armSwingEnabled || !input->locomotionAllowed) {
+    if (state->swingRunning) {
+        state->startTime = 0.0f;
+    }
+    if (!allowed || !alternating) {
+        state->swingRunning = false;
+        state->startTime = 0.0f;
+    } else if (!state->swingRunning) {
+        // Starting needs a clear swing; picking back up right after a stop
+        // (a missed beat) only needs the keep-going level.
+        const bool recentlyRunning =
+            state->time - state->swingStoppedTime < SWING_RESUME_WINDOW;
+        const float start = recentlyRunning ? SWING_KEEP_RMS : SWING_MIN_RMS;
+        if (rms >= start / sensitivity) {
+            state->startTime += dt;
+        } else {
+            state->startTime = 0.0f;
+        }
+        // A fresh start must hold briefly, so one jerky motion isn't a step.
+        state->swingRunning = midStroke &&
+            (recentlyRunning || state->startTime >= SWING_START_CONFIRM);
+        state->pauseTime = 0.0f;
+    } else {
+        const float allowedPause = clampf(
+            SWING_STOP_HALF_PERIODS * state->strokeHalfPeriod,
+            SWING_STOP_MIN, SWING_STOP_MAX);
+        if (state->pauseTime > allowedPause) {
+            state->swingRunning = false;
+            state->swingStoppedTime = state->time;
+            state->stopRampLeft = SWING_STOP_RAMP;
+        }
+    }
+
+    // Running speed: smoothed, so the natural slowdown at the ends of each
+    // swing doesn't make Mario surge and slow.
+    const float drive = clampf(
+        (rms - SWING_KEEP_RMS / sensitivity) /
+        ((SWING_FULL_RMS - SWING_KEEP_RMS) / sensitivity), 0.0f, 1.0f);
+    float ramp = 1.0f;
+    if (state->swingRunning) {
+        state->stopRampLeft = 0.0f;
+        state->swingEnvelope += smoothing(dt, SWING_SPEED_TAU) *
+                                (drive - state->swingEnvelope);
+    } else if (allowed && state->stopRampLeft > 0.0f) {
+        state->stopRampLeft -= dt;
+        ramp = clampf(state->stopRampLeft / SWING_STOP_RAMP, 0.0f, 1.0f);
+    } else {
+        state->stopRampLeft = 0.0f;
         state->swingEnvelope = 0.0f;
     }
     output->swingAmount = state->swingEnvelope;
 
-    // Steering direction from where the controllers point, averaged over
-    // both hands and smoothed so the swing itself doesn't wobble it.
-    float handsDirection[2] = { 0.0f, 0.0f };
-    int directions = 0;
-    for (int hand = 0; hand < 2; hand++) {
-        float forward[2];
-        if (input->handAimValid[hand] &&
-            vr_body_motion_forward_xz(input->handAimRotation[hand], forward)) {
-            handsDirection[0] += forward[0];
-            handsDirection[1] += forward[1];
-            directions++;
-        }
-    }
-    if (directions > 0) {
-        const float length = sqrtf(handsDirection[0] * handsDirection[0] +
-                                   handsDirection[1] * handsDirection[1]);
-        if (length > 0.1f) {
-            handsDirection[0] /= length;
-            handsDirection[1] /= length;
-            if (!state->steerValid) {
-                state->steerDirection[0] = handsDirection[0];
-                state->steerDirection[1] = handsDirection[1];
-                state->steerValid = true;
-            } else {
-                const float alpha = smoothing(dt, SWING_STEER_TAU);
-                state->steerDirection[0] +=
-                    alpha * (handsDirection[0] - state->steerDirection[0]);
-                state->steerDirection[1] +=
-                    alpha * (handsDirection[1] - state->steerDirection[1]);
-                const float steerLength = sqrtf(
-                    state->steerDirection[0] * state->steerDirection[0] +
-                    state->steerDirection[1] * state->steerDirection[1]);
-                if (steerLength > 1e-4f) {
-                    state->steerDirection[0] /= steerLength;
-                    state->steerDirection[1] /= steerLength;
-                }
-            }
-        }
-    }
+    update_swing_axis(state, input, left, right, state->swingRunning, dt);
 
-    if (state->swingEnvelope < SWING_ACTIVE_ENVELOPE) {
+    if (!state->swingRunning && (!allowed || state->stopRampLeft <= 0.0f)) {
+        state->stopRampLeft = 0.0f;
+        state->swingEnvelope = 0.0f;
         output->stickActive = false;
         output->stick[0] = 0.0f;
         output->stick[1] = 0.0f;
@@ -272,8 +444,8 @@ static void update_arm_swing(
 
     // SM64 squares stick magnitude, so start at a brisk walk rather than a
     // tiptoe and reach a full run at a vigorous swing.
-    float magnitude = SWING_STICK_MIN +
-        (1.0f - SWING_STICK_MIN) * state->swingEnvelope;
+    float magnitude = (SWING_STICK_MIN +
+        (1.0f - SWING_STICK_MIN) * state->swingEnvelope) * ramp;
     float relativeYaw = 0.0f;
 
     const float thumbMagnitude = sqrtf(
@@ -284,6 +456,9 @@ static void update_arm_swing(
         relativeYaw = atan2f(input->thumbstick[0], input->thumbstick[1]);
         magnitude = fmaxf(magnitude, clampf(thumbMagnitude, 0.0f, 1.0f));
     } else if (settings->steerWithHands && state->steerValid) {
+        // The game moves Mario relative to the facing source (normally your
+        // headset), so express the body direction relative to it. The head
+        // cancels out: Mario goes where your body faces while you look around.
         float facing[2];
         if (vr_body_motion_forward_xz(input->facingRotation, facing)) {
             relativeYaw = wrap_angle(yaw_of(state->steerDirection) -
@@ -457,7 +632,8 @@ static void update_swim(
     float backward[2];
     float hand[2];
     for (int index = 0; index < 2; index++) {
-        relative_hand_velocity_xz(state, input, index, hand);
+        body_relative_hand_velocity_xz(state, input, index,
+                                       state->bodyYawRate, hand);
         // Backward = opposite of facing; include downward sweep too, since
         // a breaststroke pulls back and slightly down.
         backward[index] = -(hand[0] * facing[0] + hand[1] * facing[1]) +
@@ -512,6 +688,7 @@ void vr_body_motion_update(
     state->time += dt;
 
     update_head(state, input, dt);
+    update_body_yaw_rate(state, input, dt);
     update_arm_swing(state, settings, input, dt, output);
     update_jump(state, settings, input, dt, output);
     update_swim(state, settings, input, dt, output);

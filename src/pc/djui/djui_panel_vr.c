@@ -958,7 +958,7 @@ static void djui_panel_vr_body_movement_create(
 
         djui_checkbox_create(
             body,
-            "Steer With Hands",
+            "Steer With Arm Swing (Look Freely)",
             &configVrArmSwingSteerWithHands,
             NULL
         );

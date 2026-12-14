@@ -19,7 +19,8 @@
 struct VrBodyMotionSettings {
     bool armSwingEnabled;
     float armSwingSensitivity;   // 1.0 = default; higher = less effort to run
-    bool steerWithHands;         // false = walk where the facing source points
+    bool steerWithHands;         // true = run the way your arms swing (body
+                                 // direction); false = where you look
     bool jumpEnabled;
     float jumpSensitivity;       // 1.0 = default; higher = smaller hops count
     bool swimStrokesEnabled;
@@ -33,7 +34,10 @@ struct VrBodyMotionInput {
     float facingRotation[4];     // the port's facing source (headset or hand)
 
     bool handValid[2];           // grip pose + linear velocity both valid
+    float handPosition[2][3];
     float handVelocity[2][3];
+    bool handAngularValid[2];
+    float handAngularVelocity[2][3]; // rad/s; [1] is yaw rate (fallback only)
     bool handAimValid[2];
     float handAimRotation[2][4];
 
@@ -77,8 +81,25 @@ struct VrBodyMotionState {
     float powerLeft;
     float powerRight;
     float crossPower;
-    float swingEnvelope;
-    float steerDirection[2];     // smoothed horizontal unit vector
+    float swingEnvelope;         // smoothed running speed, 0..1
+    bool swingRunning;
+    float swingStoppedTime;      // when running last stopped
+    float stopRampLeft;          // easing the stick down after a stop
+    float startTime;             // how long a fresh start has held
+    bool wasMidStroke;
+    float lastSwingStrokeTime;
+    float strokeHalfPeriod;      // time between strokes (half a swing)
+    float pauseTime;             // how long since the hands were mid-stroke
+    float sideYaw[2];            // controllers' sideways-axis yaw (rad)
+    bool sideYawValid[2];
+    float sideYawRate[2];
+    bool sideYawRateValid[2];
+    float bodyYawRate;           // upper-body turning rate, rad/s about +Y
+    float axisXX;                // swing-line covariance (steering)
+    float axisXZ;
+    float axisZZ;
+    float aimAverage[2];         // where the controllers point, on average
+    float steerDirection[2];     // body-forward unit vector (x, z)
     bool steerValid;
 
     // jumping
