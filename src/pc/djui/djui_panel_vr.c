@@ -922,6 +922,8 @@ static void djui_panel_vr_body_movement_defaults(
     configVrPhysicalJumpSensitivity = 100;
     configVrSwimStrokes = true;
     configVrPhysicalCrouchDepth = 33;
+    configVrArmSwingTurnFilter = true;
+    configVrBodyMotionReadout = false;
 }
 
 // Arm-swing running, physical jumping and swim strokes (first person only).
@@ -965,6 +967,13 @@ static void djui_panel_vr_body_movement_create(
 
         djui_checkbox_create(
             body,
+            "Ignore Looking Around",
+            &configVrArmSwingTurnFilter,
+            NULL
+        );
+
+        djui_checkbox_create(
+            body,
             "Physical Jumping",
             &configVrPhysicalJumping,
             NULL
@@ -992,6 +1001,13 @@ static void djui_panel_vr_body_movement_create(
             body,
             "Breaststroke Swimming",
             &configVrSwimStrokes,
+            NULL
+        );
+
+        djui_checkbox_create(
+            body,
+            "Show Motion Readout",
+            &configVrBodyMotionReadout,
             NULL
         );
 

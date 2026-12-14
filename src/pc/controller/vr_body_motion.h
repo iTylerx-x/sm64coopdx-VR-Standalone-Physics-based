@@ -24,6 +24,7 @@ struct VrBodyMotionSettings {
     bool jumpEnabled;
     float jumpSensitivity;       // 1.0 = default; higher = smaller hops count
     bool swimStrokesEnabled;
+    bool turnFilterEnabled;      // ignore hand motion from turning to look
 };
 
 struct VrBodyMotionInput {
@@ -59,11 +60,20 @@ struct VrBodyMotionOutput {
     // Diagnostics (handy for an on-screen readout or tests):
     float swingSpeed;            // RMS hand speed relative to head, m/s
     float swingCorrelation;      // -1 = perfect alternating swing
-    float swingAmount;           // 0..1 after the envelope
+    float swingAmount;           // 0..1 running speed
+    bool swingRunning;           // arm swing currently counts as running
+    float bodyTurnRate;          // rad/s of turning being filtered out
     float headVerticalSpeed;     // m/s, + = up
     bool jumpTriggered;          // a physical jump started this frame
     bool bufferedJumpFired;      // a jump buffered mid-air fired on landing
     bool strokeTriggered;        // a swim stroke started this frame
+};
+
+struct VrYawTracker {
+    float yaw;
+    bool valid;
+    float rate;
+    bool rateValid;
 };
 
 struct VrBodyMotionState {
@@ -80,7 +90,8 @@ struct VrBodyMotionState {
     // arm swing
     float powerLeft;
     float powerRight;
-    float crossPower;
+    float crossPower;            // power of the hands' opposite motion
+    float togetherPower;         // power of the motion they share
     float swingEnvelope;         // smoothed running speed, 0..1
     bool swingRunning;
     float swingStoppedTime;      // when running last stopped
@@ -90,11 +101,9 @@ struct VrBodyMotionState {
     float lastSwingStrokeTime;
     float strokeHalfPeriod;      // time between strokes (half a swing)
     float pauseTime;             // how long since the hands were mid-stroke
-    float sideYaw[2];            // controllers' sideways-axis yaw (rad)
-    bool sideYawValid[2];
-    float sideYawRate[2];
-    bool sideYawRateValid[2];
-    float bodyYawRate;           // upper-body turning rate, rad/s about +Y
+    struct VrYawTracker handYaw[2]; // controllers' sideways-axis yaw
+    float bodyYawRate;           // upper-body turning both hands agree on,
+                                 // rad/s about +Y
     float axisXX;                // swing-line covariance (steering)
     float axisXZ;
     float axisZZ;

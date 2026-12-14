@@ -446,12 +446,47 @@ static void controller_vr_update_rawkey_state(
 static struct VrBodyMotionState sVrBodyMotion;
 static bool sVrBodyMotionInitialized = false;
 static f64 sVrBodyMotionLastTime = 0.0;
+static struct VrBodyMotionReadout sVrBodyMotionReadout;
+static bool sVrBodyMotionReadoutValid = false;
+static float sVrJumpPeak = 0.0f;
+
+bool controller_vr_get_body_motion_readout(struct VrBodyMotionReadout* out) {
+    if (out == NULL || !sVrBodyMotionReadoutValid) {
+        return false;
+    }
+    *out = sVrBodyMotionReadout;
+    return true;
+}
 
 static void controller_vr_reset_body_motion(void) {
     vr_body_motion_reset(&sVrBodyMotion);
     sVrBodyMotionInitialized = true;
     sVrBodyMotionLastTime = 0.0;
+    sVrBodyMotionReadoutValid = false;
+    sVrJumpPeak = 0.0f;
 }
+
+static void controller_vr_update_body_motion_readout(
+    const struct VrBodyMotionOutput* output,
+    float dt
+) {
+    // Hold the fastest upward head speed for a moment so a jump can be read.
+    sVrJumpPeak *= expf(-dt / 1.5f);
+    if (output->headVerticalSpeed > sVrJumpPeak) {
+        sVrJumpPeak = output->headVerticalSpeed;
+    }
+    float alternation = -output->swingCorrelation;
+    alternation = alternation < 0.0f ? 0.0f : (alternation > 1.0f ? 1.0f : alternation);
+    sVrBodyMotionReadout.swingCmPerSecond = (int)roundf(output->swingSpeed * 100.0f);
+    sVrBodyMotionReadout.alternation = (int)roundf(alternation * 100.0f);
+    sVrBodyMotionReadout.turnDegPerSecond =
+        (int)roundf(fabsf(output->bodyTurnRate) * 57.29578f);
+    sVrBodyMotionReadout.running = output->swingRunning;
+    sVrBodyMotionReadout.jumpPeakCmPerSecond = (int)roundf(sVrJumpPeak * 100.0f);
+    sVrBodyMotionReadoutValid = true;
+}
+
+
 
 // Mirrors the facing source used by Mario's first-person movement (mario.c),
 // so steering-with-hands is measured against the same "forward".
@@ -574,6 +609,7 @@ static void controller_vr_update_body_motion(
         .jumpSensitivity = controller_vr_clampf(
             (float)configVrPhysicalJumpSensitivity, 50.0f, 200.0f) / 100.0f,
         .swimStrokesEnabled = configVrSwimStrokes,
+        .turnFilterEnabled = configVrArmSwingTurnFilter,
     };
 
     struct VrBodyMotionInput input = { 0 };
@@ -638,6 +674,7 @@ static void controller_vr_update_body_motion(
 
     struct VrBodyMotionOutput output;
     vr_body_motion_update(&sVrBodyMotion, &settings, &input, &output);
+    controller_vr_update_body_motion_readout(&output, input.dt);
 
     if (output.stickActive) {
         controller_vr_body_motion_stick(

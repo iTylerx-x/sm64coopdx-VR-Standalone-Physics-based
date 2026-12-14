@@ -20,7 +20,9 @@
 #include "hardcoded.h"
 #include "bettercamera.h"
 #include "mario_actions_automatic.h"
+#include <stdio.h>
 #include "pc/configfile.h"
+#include "pc/controller/controller_vr.h"
 #include "pc/djui/djui_fps_display.h"
 #include "pc/vr/vr.h"
 #include "pc/network/network.h"
@@ -441,6 +443,61 @@ static void render_vr_hud_fps(void) {
     // color register with every HUD glyph rendered after it. Restore the
     // configured alpha immediately so the FPS counter cannot make the coin,
     // star, timer, or power-meter readouts opaque.
+    gDPSetEnvColor(gDisplayListHead++, 0xFF, 0xFF, 0xFF,
+                   get_hud_opacity_alpha(0xFF));
+}
+
+#ifdef __ANDROID__
+// Defined by the Quest OpenXR host (quest_openxr_bootstrap.c).
+void quest_frame_diagnostics(unsigned int *stalePosition, unsigned int *blank,
+                             unsigned int *hidden, unsigned int *pauses);
+#endif
+
+// Optional readout of what the body-movement detector measures (Settings >
+// VR > Motion Control Settings > Body Movement > Show Motion Readout), for
+// tuning arm-swing running and physical jumping.
+static bool vr_body_motion_readout_active(void) {
+    struct VrBodyMotionReadout readout;
+    return vr_is_active() && configVrBodyMotionReadout &&
+        configVrCameraMode == VR_CAMERA_MODE_FIRST_PERSON &&
+        !gDjuiInMainMenu &&
+        controller_vr_get_body_motion_readout(&readout);
+}
+
+static void render_vr_body_motion_readout(void) {
+    struct VrBodyMotionReadout readout;
+    if (!vr_body_motion_readout_active() ||
+        !controller_vr_get_body_motion_readout(&readout)) {
+        return;
+    }
+
+    const s32 anchorX = GFX_DIMENSIONS_RECT_FROM_LEFT_EDGE(22);
+    const s32 anchorY = HUD_TOP_Y;
+    const s32 x = vr_hud_group_x(
+        GFX_DIMENSIONS_RECT_FROM_LEFT_EDGE(22), anchorX);
+    const s32 firstY = HUD_TOP_Y - (configVrShowFps ? 40 : 20);
+    char line[48];
+
+    gDPSetEnvColor(gDisplayListHead++, 0xFF, 0xFF, 0xFF, 0xFF);
+    // The HUD font has no minus sign, so every value is shown as positive.
+    snprintf(line, sizeof(line), "SWING %d ALT %d",
+             readout.swingCmPerSecond, readout.alternation);
+    print_text(x, vr_hud_group_y(firstY, anchorY), line);
+    snprintf(line, sizeof(line), "TURN %d %s",
+             readout.turnDegPerSecond, readout.running ? "RUN" : "STOP");
+    print_text(x, vr_hud_group_y(firstY - 20, anchorY), line);
+    snprintf(line, sizeof(line), "JUMP %d", readout.jumpPeakCmPerSecond);
+    print_text(x, vr_hud_group_y(firstY - 40, anchorY), line);
+#ifdef __ANDROID__
+    // Frames since launch that ended up without the game's picture, by
+    // cause (see quest_openxr_bootstrap.c). POS frames were drawn anyway.
+    unsigned int stalePosition = 0, blank = 0, hidden = 0, pauses = 0;
+    quest_frame_diagnostics(&stalePosition, &blank, &hidden, &pauses);
+    snprintf(line, sizeof(line), "POS %u BLANK %u", stalePosition, blank);
+    print_text(x, vr_hud_group_y(firstY - 60, anchorY), line);
+    snprintf(line, sizeof(line), "HIDE %u PAUSE %u", hidden, pauses);
+    print_text(x, vr_hud_group_y(firstY - 80, anchorY), line);
+#endif
     gDPSetEnvColor(gDisplayListHead++, 0xFF, 0xFF, 0xFF,
                    get_hud_opacity_alpha(0xFF));
 }
@@ -952,6 +1009,7 @@ void render_hud(void) {
     // choice to hide the native game HUD. Keep the render pass alive for it.
     const bool vrFpsActive = vr_is_active() && configVrShowFps &&
         !gDjuiInMainMenu;
+    const bool vrBodyReadoutActive = vr_body_motion_readout_active();
 
     if (hudDisplayFlags == HUD_DISPLAY_NONE) {
         sPowerMeterHUD.animation = POWER_METER_HIDDEN;
@@ -963,7 +1021,8 @@ void render_hud(void) {
         !underwaterFilter &&
         crushedScreenAlpha == 0 &&
         !cannonHudActive &&
-        !vrFpsActive) {
+        !vrFpsActive &&
+        !vrBodyReadoutActive) {
         return;
     }
     {
@@ -1031,6 +1090,9 @@ void render_hud(void) {
         }
         if (vrFpsActive) {
             render_vr_hud_fps();
+        }
+        if (vrBodyReadoutActive) {
+            render_vr_body_motion_readout();
         }
 
         // coop hud elements

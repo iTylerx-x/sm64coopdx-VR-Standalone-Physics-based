@@ -30,6 +30,33 @@ extern void quest_vr_bridge_update_views(
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+/* Frame diagnostics for the in-game motion readout. Each counts, since
+ * launch, one way a frame can end up without the game's picture, which the
+ * headset fills with its passthrough camera view:
+ *   stalePosition - head position briefly unavailable; drawn anyway with the
+ *                   last known position instead of skipping the frame
+ *   blank         - submitted with no picture (head pose unusable)
+ *   hidden        - the headset said not to draw (shouldRender false)
+ *   pauses        - the app stopped rendering (activity paused / no window) */
+static unsigned int sDiagStalePositionFrames;
+static unsigned int sDiagBlankFrames;
+static unsigned int sDiagHiddenFrames;
+static unsigned int sDiagPauses;
+static bool sHaveLastValidViewPositions;
+static XrVector3f sLastValidViewPositions[2];
+
+void quest_frame_diagnostics(
+    unsigned int *stalePosition,
+    unsigned int *blank,
+    unsigned int *hidden,
+    unsigned int *pauses
+) {
+    if (stalePosition) *stalePosition = sDiagStalePositionFrames;
+    if (blank) *blank = sDiagBlankFrames;
+    if (hidden) *hidden = sDiagHiddenFrames;
+    if (pauses) *pauses = sDiagPauses;
+}
+
 #define QUEST_VIEW_COUNT 2U
 #define QUEST_DEFAULT_RENDER_SCALE_PERCENT 80U
 
@@ -1222,10 +1249,27 @@ static bool render_frame(QuestApp *app) {
             return false;
         }
 
-        const XrViewStateFlags required_flags =
-            XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-        if (view_count == QUEST_VIEW_COUNT
-            && (view_state.viewStateFlags & required_flags) == required_flags) {
+        const bool orientation_valid = view_count == QUEST_VIEW_COUNT &&
+            (view_state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) != 0;
+        const bool position_valid = view_count == QUEST_VIEW_COUNT &&
+            (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) != 0;
+        if (orientation_valid && position_valid) {
+            for (uint32_t eye = 0; eye < QUEST_VIEW_COUNT; ++eye) {
+                sLastValidViewPositions[eye] = app->views[eye].pose.position;
+            }
+            sHaveLastValidViewPositions = true;
+        } else if (orientation_valid && sHaveLastValidViewPositions) {
+            // Head position can drop out for a moment while orientation is
+            // still good. Keep drawing at the last known position rather
+            // than submitting an empty frame, which the headset would fill
+            // with its passthrough camera view (a visible flicker).
+            for (uint32_t eye = 0; eye < QUEST_VIEW_COUNT; ++eye) {
+                app->views[eye].pose.position = sLastValidViewPositions[eye];
+            }
+            ++sDiagStalePositionFrames;
+        }
+        if (orientation_valid &&
+            (position_valid || sHaveLastValidViewPositions)) {
             if (app->session_state == XR_SESSION_STATE_FOCUSED &&
                 app->activity_resumed && app->window_ready) {
                 quest_input_update(app->session, app->local_space,
@@ -1271,8 +1315,11 @@ static bool render_frame(QuestApp *app) {
                 projection_views[eye].subImage.imageArrayIndex = 0;
             }
             layer_count = 1;
+        } else {
+            ++sDiagBlankFrames;
         }
     } else {
+        ++sDiagHiddenFrames;
         quest_game_pump_network();
     }
 
@@ -1451,6 +1498,9 @@ void android_main(struct android_app *android_app) {
         }
         const bool can_render = app.session_running && app.activity_resumed &&
             app.window_ready;
+        if (render_was_active && !can_render) {
+            ++sDiagPauses;
+        }
         if (can_render && !render_frame(&app)) {
             break;
         } else if (!can_render) {

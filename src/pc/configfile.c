@@ -233,6 +233,8 @@ bool         configVrArmSwingSteerWithHands        = false;
 bool         configVrPhysicalJumping               = true;
 unsigned int configVrPhysicalJumpSensitivity       = 100;
 bool         configVrSwimStrokes                   = true;
+bool         configVrArmSwingTurnFilter            = true;
+bool         configVrBodyMotionReadout             = false;
 bool         configVrOriginalMarioMovement        = false;
 unsigned int configVrBackpedalSpeed               = VR_BACKPEDAL_SPEED_DEFAULT;
 bool         configShowPing                       = false;
@@ -614,6 +616,8 @@ static const struct ConfigOption options[] = {
     {.name = "vr_physical_jumping",             .type = CONFIG_TYPE_BOOL, .boolValue = &configVrPhysicalJumping},
     {.name = "vr_physical_jump_sensitivity",    .type = CONFIG_TYPE_UINT, .uintValue = &configVrPhysicalJumpSensitivity},
     {.name = "vr_swim_strokes",                 .type = CONFIG_TYPE_BOOL, .boolValue = &configVrSwimStrokes},
+    {.name = "vr_arm_swing_turn_filter",        .type = CONFIG_TYPE_BOOL, .boolValue = &configVrArmSwingTurnFilter},
+    {.name = "vr_body_motion_readout",          .type = CONFIG_TYPE_BOOL, .boolValue = &configVrBodyMotionReadout},
     {.name = "vr_original_mario_movement",       .type = CONFIG_TYPE_BOOL, .boolValue = &configVrOriginalMarioMovement},
     {.name = "vr_backpedal_speed",              .type = CONFIG_TYPE_UINT, .uintValue = &configVrBackpedalSpeed},
     {.name = "show_ping",                      .type = CONFIG_TYPE_BOOL, .boolValue = &configShowPing},

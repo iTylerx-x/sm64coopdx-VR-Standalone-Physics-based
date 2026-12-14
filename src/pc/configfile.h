@@ -303,6 +303,8 @@ extern bool         configVrArmSwingSteerWithHands;
 extern bool         configVrPhysicalJumping;
 extern unsigned int configVrPhysicalJumpSensitivity;
 extern bool         configVrSwimStrokes;
+extern bool         configVrArmSwingTurnFilter;
+extern bool         configVrBodyMotionReadout;
 extern bool         configVrOriginalMarioMovement;
 extern unsigned int configVrBackpedalSpeed;
 extern bool         configShowPing;

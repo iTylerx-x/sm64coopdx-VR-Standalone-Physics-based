@@ -13,12 +13,13 @@
 // movement is subtracted, and so is any turn of the whole upper body (read
 // from the controllers' yaw rate), so looking around isn't mistaken for a
 // swing. What's left has to be both arms moving opposite each other.
-#define SWING_WINDOW_TAU           0.15f  // averaging window for speed/phase
-#define SWING_MIN_RMS              0.45f  // swing needed to start running
+#define SWING_WINDOW_TAU           0.18f  // averaging window for speed/phase
+#define SWING_MIN_RMS              0.38f  // swing needed to start running
 #define SWING_KEEP_RMS             0.25f  // speed floor that still counts
 #define SWING_FULL_RMS             1.60f  // at/above this, full run speed
-#define SWING_MAX_CORRELATION     -0.35f  // arms must move opposite each other
-#define SWING_MIN_POWER_BALANCE    0.15f  // weaker arm >= ~40% of the stronger
+#define SWING_MIN_DOMINANCE        0.60f  // opposite-moving power must be at least
+                                          //   60% of the moving-together power
+#define SWING_MIN_POWER_BALANCE    0.12f  // weaker arm >= ~35% of the stronger
 #define SWING_SPEED_TAU            0.25f  // smoothing of running speed
 // Stopping is judged by stroke rhythm: every swing slows near its ends, so a
 // pause only means "stopped" once it outlasts that natural pause at your
@@ -188,69 +189,102 @@ static void body_relative_hand_velocity_xz(
              bodyYawRate * rx;
 }
 
-// How fast the upper body is turning (rad/s about +Y, i.e. positive = turning
-// left). Measured from the controllers' sideways (+X) axis: an arm swing
-// pitches the controller but leaves that axis pointing sideways, while
-// turning your torso swings it around. Using orientation rather than the
-// runtime's angular velocity avoids depending on its sign conventions.
+// Yaw (right-positive) of a pose's horizontal direction, from its sideways
+// (+X) axis or its forward (-Z) axis. Returns false when that axis points
+// too close to straight up or down to tell.
+static bool axis_yaw(const float q[4], bool sideways, float* yaw) {
+    float a; // sin(yaw)
+    float b; // cos(yaw)
+    if (sideways) {
+        // +X rotated by q is (cos yaw, sin yaw) in (x, z)
+        b = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
+        a = 2.0f * (q[0] * q[2] - q[3] * q[1]);
+    } else {
+        // -Z rotated by q is (sin yaw, -cos yaw) in (x, z)
+        a = -2.0f * (q[3] * q[1] + q[0] * q[2]);
+        b = 1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]);
+    }
+    if (a * a + b * b < 0.25f) {
+        return false;
+    }
+    *yaw = atan2f(a, b);
+    return true;
+}
+
+// Turn rate (rad/s, right-positive) of one tracked axis, from the change in
+// its yaw since the last frame. A frame-to-frame difference describes the
+// middle of the frame, so it's projected half a frame forward to line up
+// with the instantaneous hand velocities.
+static bool tracked_turn_rate(
+    struct VrYawTracker* tracker,
+    bool valid,
+    float yaw,
+    float dt,
+    float* rate
+) {
+    bool haveRate = false;
+    if (valid && tracker->valid) {
+        const float raw = wrap_angle(yaw - tracker->yaw) / dt;
+        const float previous = tracker->rateValid ? tracker->rate : raw;
+        *rate = 1.5f * raw - 0.5f * previous;
+        tracker->rate = raw;
+        tracker->rateValid = true;
+        haveRate = true;
+    } else {
+        tracker->rateValid = false;
+    }
+    tracker->valid = valid;
+    if (valid) {
+        tracker->yaw = yaw;
+    }
+    return haveRate;
+}
+
+// How fast the upper body is turning, as rad/s about +Y (positive = turning
+// left). Looking around turns your whole upper body, and both controllers
+// turn with it, so that rotation is removed from the hand motion and isn't
+// mistaken for a swing. Only turning both controllers agree on counts: a
+// wrist twisting on one side, or the two wrists twisting opposite ways
+// during a swing, is ignored. (Measured from the controllers' sideways axis,
+// which an arm swing pitches but doesn't turn; orientation is used rather
+// than the runtime's angular velocity to avoid depending on its sign
+// conventions.)
 static void update_body_yaw_rate(
     struct VrBodyMotionState* state,
+    const struct VrBodyMotionSettings* settings,
     const struct VrBodyMotionInput* input,
     float dt
 ) {
-    float sum = 0.0f;
-    int count = 0;
+    float rates[2] = { 0.0f, 0.0f };
+    bool have[2] = { false, false };
     for (int hand = 0; hand < 2; hand++) {
-        bool valid = false;
-        if (input->handAimValid[hand]) {
-            const float* q = input->handAimRotation[hand];
-            const float rx = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
-            const float rz = 2.0f * (q[0] * q[2] - q[3] * q[1]);
-            if (rx * rx + rz * rz > 0.25f) {
-                // Yaw of the sideways axis, positive = turned right.
-                const float yaw = atan2f(rz, rx);
-                if (state->sideYawValid[hand]) {
-                    // A frame-to-frame difference describes the middle of
-                    // the frame; project it half a frame forward so it lines
-                    // up with the (instantaneous) hand velocities.
-                    const float rate = wrap_angle(yaw - state->sideYaw[hand]) / dt;
-                    const float previous = state->sideYawRateValid[hand]
-                        ? state->sideYawRate[hand] : rate;
-                    sum += 1.5f * rate - 0.5f * previous;
-                    count++;
-                    state->sideYawRate[hand] = rate;
-                    state->sideYawRateValid[hand] = true;
-                } else {
-                    state->sideYawRateValid[hand] = false;
-                }
-                state->sideYaw[hand] = yaw;
-                valid = true;
-            }
-        }
-        state->sideYawValid[hand] = valid;
-        if (!valid) {
-            state->sideYawRateValid[hand] = false;
+        float yaw = 0.0f;
+        const bool valid = input->handAimValid[hand] &&
+            axis_yaw(input->handAimRotation[hand], true, &yaw);
+        have[hand] = tracked_turn_rate(&state->handYaw[hand], valid, yaw, dt,
+                                       &rates[hand]);
+        if (!have[hand] && input->handAngularValid[hand]) {
+            // Fallback: the runtime's angular velocity (OpenXR: base space,
+            // +Y up, so turning right is negative).
+            rates[hand] = -input->handAngularVelocity[hand][1];
+            have[hand] = true;
         }
     }
-    if (count > 0) {
-        state->bodyYawRate = -sum / (float)count;
-        return;
+
+    float shared = 0.0f;
+    if (settings->turnFilterEnabled && have[0] && have[1] &&
+        rates[0] * rates[1] > 0.0f) {
+        shared = rates[0] > 0.0f
+            ? fminf(rates[0], rates[1])
+            : fmaxf(rates[0], rates[1]);
     }
-    // Fallback: the runtime's angular velocity (OpenXR: base space, +Y up).
-    for (int hand = 0; hand < 2; hand++) {
-        if (input->handAngularValid[hand]) {
-            sum += input->handAngularVelocity[hand][1];
-            count++;
-        }
-    }
-    state->bodyYawRate = count > 0 ? sum / (float)count : 0.0f;
+    state->bodyYawRate = -shared;
 }
 
 static void update_swing_axis(
     struct VrBodyMotionState* state,
     const struct VrBodyMotionInput* input,
-    const float left[2],
-    const float right[2],
+    const float opposite[2],
     bool swinging,
     float dt
 ) {
@@ -273,10 +307,11 @@ static void update_swing_axis(
         return;
     }
 
-    // Covariance of the two hands' motion: its main axis is the swing line.
-    const float xx = left[0] * left[0] + right[0] * right[0];
-    const float xz = left[0] * left[1] + right[0] * right[1];
-    const float zz = left[1] * left[1] + right[1] * right[1];
+    // Covariance of the hands' opposite motion: its main axis is the swing
+    // line, even when the arms swing at an angle toward the middle.
+    const float xx = opposite[0] * opposite[0];
+    const float xz = opposite[0] * opposite[1];
+    const float zz = opposite[1] * opposite[1];
     state->axisXX += alphaAxis * (xx - state->axisXX);
     state->axisXZ += alphaAxis * (xz - state->axisXZ);
     state->axisZZ += alphaAxis * (zz - state->axisZZ);
@@ -317,29 +352,66 @@ static void update_arm_swing(
 ) {
     const bool bothHands = input->handValid[0] && input->handValid[1];
     const float alpha = smoothing(dt, SWING_WINDOW_TAU);
-    float left[2] = { 0.0f, 0.0f };
-    float right[2] = { 0.0f, 0.0f };
+    // Split the two hands' horizontal motion into the part where they move
+    // opposite each other (an arm swing) and the part they share (stepping,
+    // swaying, bouncing, drifting, or both arms angling toward the middle).
+    // Anything shared cancels out of the opposite part by construction, so
+    // head nods and body sway can't blur the swing, and the head isn't used.
+    float opposite[2] = { 0.0f, 0.0f };
+    float together[2] = { 0.0f, 0.0f };
 
     if (bothHands) {
-        body_relative_hand_velocity_xz(state, input, 0, state->bodyYawRate, left);
-        body_relative_hand_velocity_xz(state, input, 1, state->bodyYawRate, right);
-        state->powerLeft += alpha *
-            (left[0] * left[0] + left[1] * left[1] - state->powerLeft);
-        state->powerRight += alpha *
-            (right[0] * right[0] + right[1] * right[1] - state->powerRight);
+        const float* left = input->handVelocity[0];
+        const float* right = input->handVelocity[1];
+        opposite[0] = 0.5f * (left[0] - right[0]);
+        opposite[1] = 0.5f * (left[2] - right[2]);
+
+        // Turning the whole upper body also moves the hands opposite ways
+        // (around you). Remove the part of their motion that matches the
+        // turning both controllers agree on, but never more than the hands
+        // actually moved that way: a correction can only take motion away,
+        // never invent it (say, from wrists twisting while the arms rest).
+        const float w = state->bodyYawRate;
+        const float apartX = input->handPosition[0][0] - input->handPosition[1][0];
+        const float apartZ = input->handPosition[0][2] - input->handPosition[1][2];
+        // Hand motion a turn produces: (0, w, 0) x r = (w * r.z, 0, -w * r.x),
+        // so the opposite part is half of that across the hands' separation.
+        const float turnX = 0.5f * w * apartZ;
+        const float turnZ = -0.5f * w * apartX;
+        const float turnSpeed = sqrtf(turnX * turnX + turnZ * turnZ);
+        if (turnSpeed > 1e-4f) {
+            const float ux = turnX / turnSpeed;
+            const float uz = turnZ / turnSpeed;
+            const float along = opposite[0] * ux + opposite[1] * uz;
+            const float removed = clampf(along, 0.0f, turnSpeed);
+            opposite[0] -= removed * ux;
+            opposite[1] -= removed * uz;
+        }
+        together[0] = 0.5f * (left[0] + right[0]);
+        together[1] = 0.5f * (left[2] + right[2]);
+
         state->crossPower += alpha *
-            (left[0] * right[0] + left[1] * right[1] - state->crossPower);
+            (opposite[0] * opposite[0] + opposite[1] * opposite[1] - state->crossPower);
+        state->togetherPower += alpha *
+            (together[0] * together[0] + together[1] * together[1] - state->togetherPower);
+        state->powerLeft += alpha *
+            (left[0] * left[0] + left[2] * left[2] - state->powerLeft);
+        state->powerRight += alpha *
+            (right[0] * right[0] + right[2] * right[2] - state->powerRight);
     } else {
         // Lost a controller: let the averages fade so running stops.
         state->powerLeft -= alpha * state->powerLeft;
         state->powerRight -= alpha * state->powerRight;
         state->crossPower -= alpha * state->crossPower;
+        state->togetherPower -= alpha * state->togetherPower;
     }
 
-    const float rms = sqrtf(0.5f * (state->powerLeft + state->powerRight));
-    const float product = state->powerLeft * state->powerRight;
-    const float correlation = product > 1e-6f
-        ? state->crossPower / sqrtf(product)
+    // Swing speed = how fast the hands move opposite each other.
+    const float rms = sqrtf(state->crossPower);
+    const float totalPower = state->crossPower + state->togetherPower;
+    // -1 = purely opposite, +1 = purely together (shown in the readout)
+    const float correlation = totalPower > 1e-6f
+        ? (state->togetherPower - state->crossPower) / totalPower
         : 0.0f;
     const float strongest = fmaxf(state->powerLeft, state->powerRight);
     const float balance = strongest > 1e-6f
@@ -354,14 +426,14 @@ static void update_arm_swing(
     // caller through locomotionAllowed instead.
     const bool allowed = settings->armSwingEnabled && input->locomotionAllowed;
     const bool alternating = bothHands &&
-        correlation <= SWING_MAX_CORRELATION &&
+        state->crossPower >= SWING_MIN_DOMINANCE * state->togetherPower &&
         balance >= SWING_MIN_POWER_BALANCE;
     const float sensitivity = clampf(settings->armSwingSensitivity, 0.25f, 4.0f);
 
     // Stroke rhythm from the instantaneous hand speed, compared with the
     // recent average so one weaker swing doesn't read as stopping.
-    const float speedNow = sqrtf(0.5f * (left[0] * left[0] + left[1] * left[1] +
-                                         right[0] * right[0] + right[1] * right[1]));
+    const float speedNow = sqrtf(opposite[0] * opposite[0] +
+                                 opposite[1] * opposite[1]);
     const float strokeLevel = fmaxf(SWING_KEEP_RMS / sensitivity,
                                     SWING_STROKE_LEVEL * rms);
     const bool midStroke = speedNow > strokeLevel;
@@ -430,8 +502,10 @@ static void update_arm_swing(
         state->swingEnvelope = 0.0f;
     }
     output->swingAmount = state->swingEnvelope;
+    output->swingRunning = state->swingRunning;
+    output->bodyTurnRate = state->bodyYawRate;
 
-    update_swing_axis(state, input, left, right, state->swingRunning, dt);
+    update_swing_axis(state, input, opposite, state->swingRunning, dt);
 
     if (!state->swingRunning && (!allowed || state->stopRampLeft <= 0.0f)) {
         state->stopRampLeft = 0.0f;
@@ -688,7 +762,7 @@ void vr_body_motion_update(
     state->time += dt;
 
     update_head(state, input, dt);
-    update_body_yaw_rate(state, input, dt);
+    update_body_yaw_rate(state, settings, input, dt);
     update_arm_swing(state, settings, input, dt, output);
     update_jump(state, settings, input, dt, output);
     update_swim(state, settings, input, dt, output);
